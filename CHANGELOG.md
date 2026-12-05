@@ -2,11 +2,25 @@
 
 ## Unreleased
 
-Raises the minimum Go version to 1.27.4. No API or behaviour change.
+Closes a token forgery hole in the JWT helpers, and raises the minimum Go version to 1.27.4. **Upgrading needs a check of your JWT secret: see below.**
+
+### Security
+
+- **An empty JWT secret let anyone forge a token.** HMAC accepts a zero-length key, and neither bedrock nor golang-jwt rejected one. So `RequireAuth(os.Getenv("JWT_SECRET"))` with the variable unset accepted any token signed with an empty key, and anyone could sign one. `RequireAuth`, `GenerateJWT` and `ValidateJWT` now require a secret of at least **`MinSecretLength`** (32 bytes, the HS256 minimum in RFC 7518 §3.2). `RequireAuth` panics with a shorter one, so the process fails at startup instead of serving. `GenerateJWT` and `ValidateJWT` return an error wrapping the new **`ErrInvalidSecret`**.
+- **`ValidateJWT` requires an expiry.** A token with no `exp` claim was valid forever, because golang-jwt checks `exp` only when it is present. It is now rejected. Tokens from `GenerateJWT` always carry one.
+- **`ValidateJWT` accepts HS256 only.** HS384 and HS512 tokens signed with the same secret were accepted too. `GenerateJWT` has always signed with HS256.
 
 ### Changed
 
+- **`RequireAuth` 401s carry `WWW-Authenticate: Bearer`,** as RFC 6750 requires. The JSON body is unchanged.
 - **Requires Go 1.27.4.** Both modules' `go` directive moves from 1.27.3 to 1.27.4, so a service upgrading to this release must be on Go 1.27.4 or later. The `grpc` module's change ships with its next tag; `grpc/v0.1.0` still declares 1.25.5.
+
+### Upgrading
+
+1. **Check your secret is at least 32 bytes in every environment.** A shorter one makes `RequireAuth` panic at startup, which fails the deploy. That is the point: before this release a missing secret left every token forgeable. To make a new one: `openssl rand -base64 48`.
+2. **Call `RequireAuth` during startup,** in `Routes()` or before `Run`, not per request, so a bad secret stops the process before it serves anything.
+3. **Changing the secret signs everyone out.** Every outstanding token stops validating. Users with a token signed under an empty or short secret need a new one anyway.
+4. **Tokens from anywhere other than `GenerateJWT`** must be HS256 and carry `exp`, or they are now rejected.
 
 ### Module versions
 

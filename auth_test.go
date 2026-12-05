@@ -2,15 +2,25 @@ package bedrock
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// Secrets used by the auth tests: exactly MinSecretLength bytes, and distinct.
+const (
+	testSecret  = "0123456789abcdef0123456789abcdef"
+	otherSecret = "fedcba9876543210fedcba9876543210"
 )
 
 // Test JWT Generation and Validation
 func TestJWTGeneration(t *testing.T) {
-	secret := "test-secret-key"
+	secret := testSecret
 	userID := "user123"
 	expiration := 1 * time.Hour
 
@@ -36,21 +46,21 @@ func TestJWTGeneration(t *testing.T) {
 }
 
 func TestJWTValidation_InvalidSecret(t *testing.T) {
-	secret := "test-secret-key"
+	secret := testSecret
 	userID := "user123"
 	expiration := 1 * time.Hour
 
 	token, _ := GenerateJWT(userID, secret, expiration)
 
 	// Try to validate with wrong secret
-	_, err := ValidateJWT(token, "wrong-secret")
+	_, err := ValidateJWT(token, otherSecret)
 	if err == nil {
 		t.Error("Should fail with wrong secret")
 	}
 }
 
 func TestJWTValidation_ExpiredToken(t *testing.T) {
-	secret := "test-secret-key"
+	secret := testSecret
 	userID := "user123"
 	expiration := -1 * time.Hour // Expired 1 hour ago
 
@@ -64,7 +74,7 @@ func TestJWTValidation_ExpiredToken(t *testing.T) {
 }
 
 func TestJWTValidation_MalformedToken(t *testing.T) {
-	secret := "test-secret-key"
+	secret := testSecret
 
 	// Try to validate garbage token
 	_, err := ValidateJWT("this.is.not.a.jwt", secret)
@@ -166,7 +176,7 @@ func TestContextHelpers_NotFound(t *testing.T) {
 
 // Test RequireAuth Middleware
 func TestRequireAuth_ValidToken(t *testing.T) {
-	secret := "test-secret"
+	secret := testSecret
 	userID := "user123"
 
 	// Generate valid token
@@ -206,7 +216,7 @@ func TestRequireAuth_ValidToken(t *testing.T) {
 }
 
 func TestRequireAuth_MissingToken(t *testing.T) {
-	secret := "test-secret"
+	secret := testSecret
 	authMiddleware := RequireAuth(secret)
 
 	testHandler := func(ctx context.Context, r *http.Request) Response {
@@ -232,7 +242,7 @@ func TestRequireAuth_MissingToken(t *testing.T) {
 }
 
 func TestRequireAuth_InvalidFormat(t *testing.T) {
-	secret := "test-secret"
+	secret := testSecret
 	authMiddleware := RequireAuth(secret)
 
 	testHandler := func(ctx context.Context, r *http.Request) Response {
@@ -259,7 +269,7 @@ func TestRequireAuth_InvalidFormat(t *testing.T) {
 }
 
 func TestRequireAuth_InvalidToken(t *testing.T) {
-	secret := "test-secret"
+	secret := testSecret
 	authMiddleware := RequireAuth(secret)
 
 	testHandler := func(ctx context.Context, r *http.Request) Response {
@@ -286,8 +296,8 @@ func TestRequireAuth_InvalidToken(t *testing.T) {
 }
 
 func TestRequireAuth_WrongSecret(t *testing.T) {
-	correctSecret := "correct-secret"
-	wrongSecret := "wrong-secret"
+	correctSecret := testSecret
+	wrongSecret := otherSecret
 	userID := "user123"
 
 	// Generate token with correct secret
@@ -316,6 +326,133 @@ func TestRequireAuth_WrongSecret(t *testing.T) {
 
 	if jsonResp.StatusCode != 401 {
 		t.Errorf("Expected status 401, got %d", jsonResp.StatusCode)
+	}
+}
+
+// signToken signs claims with secret using method, bypassing GenerateJWT so a
+// test can build tokens GenerateJWT would never produce.
+func signToken(t *testing.T, method jwt.SigningMethod, claims jwt.Claims, secret any) string {
+	t.Helper()
+	token, err := jwt.NewWithClaims(method, claims).SignedString(secret)
+	if err != nil {
+		t.Fatalf("signing test token: %v", err)
+	}
+	return token
+}
+
+// validClaims are claims ValidateJWT accepts when signed with HS256.
+func validClaims() jwt.RegisteredClaims {
+	return jwt.RegisteredClaims{
+		Subject:   "user123",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}
+}
+
+func TestJWT_RejectsShortSecret(t *testing.T) {
+	for _, secret := range []string{"", "short", testSecret[:MinSecretLength-1]} {
+		if _, err := GenerateJWT("user123", secret, time.Hour); !errors.Is(err, ErrInvalidSecret) {
+			t.Errorf("GenerateJWT with a %d-byte secret: err = %v, want ErrInvalidSecret", len(secret), err)
+		}
+		// A token signed with that same secret must not validate either.
+		token := signToken(t, jwt.SigningMethodHS256, validClaims(), []byte(secret))
+		if _, err := ValidateJWT(token, secret); !errors.Is(err, ErrInvalidSecret) {
+			t.Errorf("ValidateJWT with a %d-byte secret: err = %v, want ErrInvalidSecret", len(secret), err)
+		}
+	}
+}
+
+func TestJWT_AcceptsSecretOfMinimumLength(t *testing.T) {
+	secret := strings.Repeat("k", MinSecretLength)
+	token, err := GenerateJWT("user123", secret, time.Hour)
+	if err != nil {
+		t.Fatalf("GenerateJWT: %v", err)
+	}
+	if _, err := ValidateJWT(token, secret); err != nil {
+		t.Errorf("ValidateJWT: %v", err)
+	}
+}
+
+// The case the secret check exists for: a service whose secret comes from an
+// unset environment variable. Before the check, a token signed with an empty
+// key passed, so anyone could mint one.
+func TestRequireAuth_EmptySecretCannotBeForged(t *testing.T) {
+	defer func() {
+		p := recover()
+		err, ok := p.(error)
+		if !ok || !errors.Is(err, ErrInvalidSecret) {
+			t.Fatalf("RequireAuth(\"\") panic = %v, want an error wrapping ErrInvalidSecret", p)
+		}
+	}()
+	RequireAuth("")
+	t.Fatal("RequireAuth(\"\") returned; want a panic")
+}
+
+func TestRequireAuth_PanicsOnShortSecret(t *testing.T) {
+	defer func() {
+		p := recover()
+		err, ok := p.(error)
+		if !ok || !errors.Is(err, ErrInvalidSecret) {
+			t.Fatalf("panic = %v, want an error wrapping ErrInvalidSecret", p)
+		}
+	}()
+	RequireAuth("not-nearly-long-enough")
+	t.Fatal("RequireAuth with a short secret returned; want a panic")
+}
+
+func TestValidateJWT_RejectsTokenWithoutExpiry(t *testing.T) {
+	token := signToken(t, jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: "user123"}, []byte(testSecret))
+	if _, err := ValidateJWT(token, testSecret); !errors.Is(err, jwt.ErrTokenRequiredClaimMissing) {
+		t.Errorf("err = %v, want ErrTokenRequiredClaimMissing", err)
+	}
+}
+
+func TestValidateJWT_RejectsOtherAlgorithms(t *testing.T) {
+	for _, method := range []jwt.SigningMethod{jwt.SigningMethodHS384, jwt.SigningMethodHS512} {
+		token := signToken(t, method, validClaims(), []byte(testSecret))
+		if _, err := ValidateJWT(token, testSecret); !errors.Is(err, jwt.ErrTokenSignatureInvalid) {
+			t.Errorf("%s: err = %v, want ErrTokenSignatureInvalid", method.Alg(), err)
+		}
+	}
+
+	none := signToken(t, jwt.SigningMethodNone, validClaims(), jwt.UnsafeAllowNoneSignatureType)
+	if _, err := ValidateJWT(none, testSecret); err == nil {
+		t.Error("alg none: token accepted")
+	}
+}
+
+func TestValidateJWT_RejectsMissingSubject(t *testing.T) {
+	claims := validClaims()
+	claims.Subject = ""
+	token := signToken(t, jwt.SigningMethodHS256, claims, []byte(testSecret))
+	if _, err := ValidateJWT(token, testSecret); err == nil {
+		t.Error("token without sub accepted")
+	}
+}
+
+func TestRequireAuth_401CarriesWWWAuthenticate(t *testing.T) {
+	handler := RequireAuth(testSecret)(func(ctx context.Context, r *http.Request) Response {
+		return JSON(200, nil)
+	})
+
+	for name, header := range map[string]string{
+		"missing header": "",
+		"wrong format":   "some-token",
+		"invalid token":  "Bearer invalid.token.here",
+	} {
+		req := httptest.NewRequest("GET", "/test", nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		rec := httptest.NewRecorder()
+		if err := handler(context.Background(), req).Write(context.Background(), rec); err != nil {
+			t.Fatalf("%s: Write: %v", name, err)
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: status = %d, want 401", name, rec.Code)
+		}
+		if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
+			t.Errorf("%s: WWW-Authenticate = %q, want \"Bearer\"", name, got)
+		}
 	}
 }
 
