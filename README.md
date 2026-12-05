@@ -148,7 +148,7 @@ Unlike `Serve` and `RunJobs` there is no env var override: middleware is code, n
 - **After** — `bedrock.After(ctx, fn)` runs work once the response has been written, drained at shutdown before `OnStop`. Best-effort by design; see [AFTER.md](AFTER.md) for what that means and the webhook pattern that makes it safe.
 - **CORS** — permissive by default for development, configurable per service, with OPTIONS preflight handled. See [CORS.md](CORS.md).
 - **Middleware** — per-route via `Route.Middleware`, or once for every route via `Options.Middleware` so a cross-cutting check cannot be forgotten on the next route added. See [above](#middleware).
-- **Helpers** — JSON decode/encode, multipart uploads, JWT issue/validate, bcrypt password hashing. Thin wrappers, not a framework of their own.
+- **Helpers** — JSON decode/encode, multipart uploads, JWT issue/validate (HS256, secret of at least 32 bytes), bcrypt password hashing. Thin wrappers, not a framework of their own.
 - **gRPC** — a supervised gRPC server with the health service wired to bedrock's readiness. See [GRPC.md](GRPC.md).
 
 ## Documentation
