@@ -35,6 +35,8 @@ and there is nothing they can do about it except add a `replace` of their own.
 
 1. **Land the change** on `main`, both modules, with `grpc/go.mod` requiring the bedrock version you are about to tag, and a [CHANGELOG.md](CHANGELOG.md) entry for it. The changelog is where anyone deciding whether to upgrade will look first — behavioural changes that do not break compilation belong there, because a green `go build` will not surface them.
 
+   **The commit you tag must file that entry under the version, not under `## Unreleased`.** Changes collect under `## Unreleased` as they land; before tagging, rename it to `## vX.Y.Z`, fill in its module versions table with the real tags, and put a fresh `## Unreleased` above it. A tag made first ships a changelog that does not name its own release, and the tag cannot be moved to fix it once the proxy has cached it.
+
 2. **Tag the parent first.**
 
    ```bash

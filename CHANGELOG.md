@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-Closes a token forgery hole in the JWT helpers, and raises the minimum Go version to 1.27.4. **Upgrading needs a check of your JWT secret: see below.**
+Nothing yet.
+
+---
+
+## v0.12.0
+
+Closes a token forgery hole in the JWT helpers. **Upgrading needs a check of your JWT secret: see below.** Adds `MinSecretLength` and `ErrInvalidSecret`.
 
 ### Security
 
@@ -13,7 +19,6 @@ Closes a token forgery hole in the JWT helpers, and raises the minimum Go versio
 ### Changed
 
 - **`RequireAuth` 401s carry `WWW-Authenticate: Bearer`,** as RFC 6750 requires. The JSON body is unchanged.
-- **Requires Go 1.27.4.** Both modules' `go` directive moves from 1.27.3 to 1.27.4, so a service upgrading to this release must be on Go 1.27.4 or later. The `grpc` module's change ships with its next tag; `grpc/v0.1.0` still declares 1.25.5.
 
 ### Upgrading
 
@@ -26,7 +31,24 @@ Closes a token forgery hole in the JWT helpers, and raises the minimum Go versio
 
 | module | tag | requires |
 |---|---|---|
-| `github.com/Jack4Code/bedrock` | next minor | — |
+| `github.com/Jack4Code/bedrock` | `v0.12.0` | — |
+| `github.com/Jack4Code/bedrock/grpc` | `grpc/v0.1.0` (unchanged) | `bedrock >= v0.5.0` |
+
+---
+
+## v0.11.0
+
+Raises the minimum Go version to 1.27.4. No API or behaviour change.
+
+### Changed
+
+- **Requires Go 1.27.4.** Both modules' `go` directive moves from 1.27.3 to 1.27.4, so a service upgrading to this release must be on Go 1.27.4 or later. The `grpc` module's change ships with its next tag; `grpc/v0.1.0` still declares 1.25.5.
+
+### Module versions
+
+| module | tag | requires |
+|---|---|---|
+| `github.com/Jack4Code/bedrock` | `v0.11.0` | — |
 | `github.com/Jack4Code/bedrock/grpc` | `grpc/v0.1.0` (unchanged) | `bedrock >= v0.5.0` |
 
 ---
